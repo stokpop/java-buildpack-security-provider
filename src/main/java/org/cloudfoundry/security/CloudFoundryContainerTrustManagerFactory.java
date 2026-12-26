@@ -47,6 +47,8 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
 
     private static boolean JVM_SUMMARY_LOGGED;
 
+    private static boolean JVM_DISABLED_LOGGED;
+
     private final Logger logger = Logger.getLogger(this.getClass().getName());
 
     private final String algorithm;
@@ -72,14 +74,21 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
     protected final TrustManager[] engineGetTrustManagers() {
         List<X509ExtendedTrustManager> delegates = new ArrayList<>();
 
-        X509ExtendedTrustManager jvmTrustManager = getJvmTrustManager();
-        if (jvmTrustManager != null) {
-            delegates.add(jvmTrustManager);
+        boolean jvmTrustManagerEnabled = CloudFoundryContainerProvider.isEnabled(CloudFoundryContainerProvider.JVM_TRUST_MANAGER_ENABLED);
+        if (jvmTrustManagerEnabled) {
+            X509ExtendedTrustManager jvmTrustManager = getJvmTrustManager();
+            if (jvmTrustManager != null) {
+                delegates.add(jvmTrustManager);
+            }
         }
 
         FileWatchingX509ExtendedTrustManager containerTrustManager = getContainerTrustManager();
         if (containerTrustManager != null) {
             delegates.add(containerTrustManager);
+        }
+
+        if (!jvmTrustManagerEnabled) {
+            logJvmTrustManagerDisabled(containerTrustManager != null);
         }
 
         return new TrustManager[]{new DelegatingX509ExtendedTrustManager(delegates)};
@@ -130,6 +139,24 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
             }
 
             return this.cachedJvmTrustManager;
+        }
+    }
+
+    // Logged once per JVM, like the JVM summary: factories are created often (e.g. per connection).
+    private void logJvmTrustManagerDisabled(boolean containerCertificatesAvailable) {
+        synchronized (MONITOR) {
+            if (JVM_DISABLED_LOGGED) {
+                return;
+            }
+            JVM_DISABLED_LOGGED = true;
+        }
+
+        if (containerCertificatesAvailable) {
+            this.logger.info(() -> String.format("JVM TrustManager disabled by %s=false, only trusting %s",
+                    CloudFoundryContainerProvider.JVM_TRUST_MANAGER_ENABLED, this.certificates));
+        } else {
+            this.logger.severe(() -> String.format("JVM TrustManager disabled by %s=false and no certificates found at %s: no certificate will be trusted",
+                    CloudFoundryContainerProvider.JVM_TRUST_MANAGER_ENABLED, this.certificates));
         }
     }
 

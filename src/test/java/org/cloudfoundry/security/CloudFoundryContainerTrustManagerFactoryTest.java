@@ -18,6 +18,12 @@ package org.cloudfoundry.security;
 
 import org.junit.Test;
 
+import javax.net.ssl.X509TrustManager;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import javax.net.ssl.TrustManager;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
@@ -37,6 +43,7 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public final class CloudFoundryContainerTrustManagerFactoryTest extends AbstractLoggingTest {
 
@@ -58,6 +65,41 @@ public final class CloudFoundryContainerTrustManagerFactoryTest extends Abstract
         TrustManager trustManager = factory.engineGetTrustManagers()[0];
         assertThat(trustManager).isInstanceOf(DelegatingX509ExtendedTrustManager.class);
         assertThat(((DelegatingX509ExtendedTrustManager) trustManager).size()).isEqualTo(1);
+    }
+
+    private static final String JVM_TRUST_MANAGER_ENABLED = "org.cloudfoundry.security.trustmanager.jvm.enabled";
+
+    private static final Path CONTAINER_CERTIFICATES = Paths.get("src/test/resources/server-certificates-48.pem");
+
+    @Test
+    public void jvmTrustManagerCanBeDisabled() throws Exception {
+        withProperty(JVM_TRUST_MANAGER_ENABLED, "false", () -> withIsolatedTrustManager(CONTAINER_CERTIFICATES, trustManager -> {
+            assertThat(((X509TrustManager) trustManager).getAcceptedIssuers()).hasSize(48);
+        }));
+    }
+
+    @Test
+    public void jvmTrustManagerStaysEnabledForOtherValues() throws Exception {
+        withProperty(JVM_TRUST_MANAGER_ENABLED, "true", () -> withIsolatedTrustManager(CONTAINER_CERTIFICATES, trustManager -> {
+            assertThat(((X509TrustManager) trustManager).getAcceptedIssuers().length).isGreaterThan(48);
+        }));
+    }
+
+    // Disabling the JVM trust must never end in a trust manager that accepts everything.
+    @Test
+    public void jvmTrustManagerDisabledWithoutContainerCertificatesTrustsNothing() throws Exception {
+        List<X509Certificate> certificates = new ArrayList<>();
+        try (InputStream in = Files.newInputStream(CONTAINER_CERTIFICATES)) {
+            for (Certificate certificate : CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+                certificates.add((X509Certificate) certificate);
+            }
+        }
+        X509Certificate[] chain = new X509Certificate[]{certificates.get(0)};
+
+        withProperty(JVM_TRUST_MANAGER_ENABLED, "false", () -> withIsolatedTrustManager(Paths.get("src/test/resources/missing.pem"), trustManager -> {
+            assertThat(((X509TrustManager) trustManager).getAcceptedIssuers()).isEmpty();
+            assertThatThrownBy(() -> ((X509TrustManager) trustManager).checkServerTrusted(chain, "RSA")).isInstanceOf(CertificateException.class);
+        }));
     }
 
     // Logging the summary at INFO for every factory init (e.g. per new connection) was the problem fixed in #17.
@@ -195,6 +237,66 @@ public final class CloudFoundryContainerTrustManagerFactoryTest extends Abstract
                     getTrustManagers.invoke(factory);
                 }
             }));
+        }
+    }
+
+    private interface Check {
+
+        void run(TrustManager trustManager) throws Exception;
+    }
+
+    private interface Action {
+
+        void run() throws Exception;
+    }
+
+    private static void withProperty(String key, String value, Action action) throws Exception {
+        String original = System.getProperty(key);
+        System.setProperty(key, value);
+        try {
+            action.run();
+        } finally {
+            restoreProperty(key, original);
+        }
+    }
+
+    // A fresh class loader gives the static container trust manager a clean state without test hooks in the main code.
+    private void withIsolatedTrustManager(Path certificates, Check check) throws Exception {
+        URL classes = Paths.get("target/classes").toUri().toURL();
+        try (URLClassLoader isolated = new ProviderClassLoader(classes)) {
+            Class<?> factoryClass = isolated.loadClass(CloudFoundryContainerTrustManagerFactory.PKIXFactory.class.getName());
+            Constructor<?> constructor = factoryClass.getDeclaredConstructor(Path.class);
+            constructor.setAccessible(true);
+            Method init = factoryClass.getSuperclass().getDeclaredMethod("engineInit", KeyStore.class);
+            init.setAccessible(true);
+            Method getTrustManagers = factoryClass.getSuperclass().getDeclaredMethod("engineGetTrustManagers");
+            getTrustManagers.setAccessible(true);
+
+            Object factory = constructor.newInstance(certificates);
+            init.invoke(factory, new Object[]{null});
+            check.run(((TrustManager[]) getTrustManagers.invoke(factory))[0]);
+        }
+    }
+
+    // Loads the provider classes from target/classes in this loader, so their static state is fresh, and everything else from the test class path.
+    private static final class ProviderClassLoader extends URLClassLoader {
+
+        ProviderClassLoader(URL classes) {
+            super(new URL[]{classes}, ClassLoader.getSystemClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith("org.cloudfoundry.security.")) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) {
+                    loaded = findClass(name);
+                }
+                return loaded;
+            }
         }
     }
 

@@ -6,6 +6,15 @@ The `java-buildpack-security-provider` is a utility that watches for changes to 
 
 The [Java buildpack](https://github.com/cloudfoundry/java-buildpack/blob/main/docs/framework-container_security_provider.md) installs it in every Java application; its documentation covers what it adds and how to disable the KeyManager or TrustManager.
 
+## Trusting only the container certificates
+The `TrustManager` trusts a certificate chain when either the trust store of the JVM (the JRE `cacerts` or `javax.net.ssl.trustStore`) or the container certificates (`/etc/ssl/certs/ca-certificates.crt`, or the file named by `CF_CA_CERTS`) trusts it. In releases after 1.22.0 the JVM trust store can be left out with the system property `org.cloudfoundry.security.trustmanager.jvm.enabled=false` (default `true`), so that only the container certificates are trusted, for example for a JRE whose `cacerts` still holds roots that were removed from the operating system.
+
+```
+-Dorg.cloudfoundry.security.trustmanager.jvm.enabled=false
+```
+
+If the container certificates file does not exist, nothing is trusted and a `SEVERE` message is logged. An empty JVM trust store is not a way to get the same result: the JVM then fails every TLS handshake. Without any `TrustManager` available the provider rejects every certificate chain.
+
 ## Certificate rotation
 The KeyManager is reloaded when the instance identity certificate (`CF_INSTANCE_CERT`) changes. The Diego executor [writes the new private key (`CF_INSTANCE_KEY`) before the new certificate](https://github.com/cloudfoundry/executor/blob/208a08c51850167d93e1040cfd8538fc1925c882/depot/containerstore/instance_identity_handler.go#L94-L102), so only the certificate file is watched. Since 1.22.0, each load logs the certificate serial, subject and when the certificate chain expires (earliest expiry in the chain, in UTC).
 

@@ -30,6 +30,11 @@ public final class CloudFoundryContainerProvider extends Provider {
 
     static final String TRUST_MANAGER_ENABLED = "org.cloudfoundry.security.trustmanager.enabled";
 
+    /**
+     * Whether the trust manager of the JVM trust store ({@code cacerts} or {@code javax.net.ssl.trustStore}) is consulted next to the container trust manager.  Defaults to {@code true}.
+     */
+    static final String JVM_TRUST_MANAGER_ENABLED = "org.cloudfoundry.security.trustmanager.jvm.enabled";
+
     private static final long serialVersionUID = -2667509590306131953L;
 
     private final Logger logger = Logger.getLogger(this.getClass().getName());
@@ -44,7 +49,7 @@ public final class CloudFoundryContainerProvider extends Provider {
     public CloudFoundryContainerProvider() {
         super("Cloud Foundry Container", 1.0, "KeyManagerFactory and TrustManagerFactory based on artifacts within a Cloud Foundry application container");
 
-        if (get(KEY_MANAGER_ENABLED)) {
+        if (isEnabled(KEY_MANAGER_ENABLED)) {
             this.logger.fine("KeyManager enabled");
 
             put("KeyManagerFactory.SunX509", "org.cloudfoundry.security.CloudFoundryContainerKeyManagerFactory$SunX509");
@@ -52,7 +57,7 @@ public final class CloudFoundryContainerProvider extends Provider {
             put("Alg.Alias.KeyManagerFactory.PKIX", "NewSunX509");
         }
 
-        if (get(TRUST_MANAGER_ENABLED)) {
+        if (isEnabled(TRUST_MANAGER_ENABLED)) {
             this.logger.fine("TrustManager enabled");
 
             put("TrustManagerFactory.SunX509", "org.cloudfoundry.security.CloudFoundryContainerTrustManagerFactory$SimpleFactory");
@@ -65,7 +70,7 @@ public final class CloudFoundryContainerProvider extends Provider {
         this.logger.fine("Provider loaded");
     }
 
-    private static boolean get(String key) {
+    static boolean isEnabled(String key) {
         String value = System.getProperty(key);
         return value == null || value.trim().isEmpty() ? true : Boolean.valueOf(value);
     }
