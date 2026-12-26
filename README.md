@@ -48,6 +48,8 @@ INFO org.cloudfoundry.security.CloudFoundryContainerTrustManagerFactory: Adding 
 INFO org.cloudfoundry.security.CloudFoundryContainerTrustManagerFactory: JVM trust store: KeyStore passed to init, javax.net.ssl.trustStore=custom.p12, javax.net.ssl.trustStoreType=PKCS12
 ```
 
+The `Blocked:` line ends with the source of `jdk.security.caDistrustPolicies`: `(JDK default)` when it equals the value in the `java.security` of the JRE, or `(overridden, java.security has ...)` when it differs, for example through `-Djava.security.properties`. An override that sets the default value is not detected. The provider does not log where an override came from; start the application with `-Djava.security.debug=properties` to have the JDK print the security properties it loaded, including overrides, to standard error. `-Djavax.net.debug=ssl:trustmanager` shows which certificates the JDK trust manager uses and why a chain is rejected, but is verbose.
+
 In a Spring Boot application, set the level like any other logger, e.g. with the environment variable `LOGGING_LEVEL_ORG_CLOUDFOUNDRY_SECURITY=DEBUG`. Otherwise, point `java.util.logging` at a configuration file shipped with the application, e.g. with `JAVA_OPTS: -Djava.util.logging.config.file=<path>`; the file replaces the default configuration, so it needs a handler as well:
 
 ```properties
