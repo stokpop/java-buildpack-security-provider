@@ -17,16 +17,18 @@
 package org.cloudfoundry.security;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.Security;
 import java.util.List;
+import java.util.Properties;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * Describes, for logging, which system trust store the JVM uses and which certificates the JDK blocks or distrusts.
+ * Describes, for logging, which trust store the JVM uses and which certificates the JDK blocks or distrusts.
  */
 final class TrustStoreDiagnostics {
 
@@ -38,7 +40,7 @@ final class TrustStoreDiagnostics {
     // Reports the trust store properties as set, without interpreting them: the JDK does not expose which store it loaded, and its
     // rules (defaults, empty or special values, store types) are internal. The certificate count shows what was actually loaded.
     // Returns null when neither property is set, which is the default and needs no logging.
-    static String systemTrustStore() {
+    static String jvmTrustStore() {
         return bestEffort(() -> {
             if (System.getProperty("javax.net.ssl.trustStore") == null && System.getProperty("javax.net.ssl.trustStoreType") == null) {
                 return null;
@@ -75,11 +77,33 @@ final class TrustStoreDiagnostics {
 
     static String blocked(Path security) {
         String distrust = Security.getProperty("jdk.security.caDistrustPolicies");
-        String policies = distrust == null || distrust.isEmpty() ? "none" : distrust;
+        String policies = (distrust == null || distrust.isEmpty() ? "none" : distrust) + policiesSource(security, distrust);
         Integer count = countBlockedCertificates(security);
         return count == null
                 ? String.format("unknown (no readable blocked.certs or blacklisted.certs), caDistrustPolicies=%s", policies)
                 : String.format("%d blocked certificates, caDistrustPolicies=%s", count, policies);
+    }
+
+    // Compares the effective value (merged from java.security and any override such as -Djava.security.properties) with the value in the
+    // JDK's own java.security. The JDK does not tell where a value came from; an override equal to the default is not detected.
+    private static String policiesSource(Path security, String effective) {
+        for (Path file : new Path[]{security.resolve("java.security"), security.resolve("../../conf/security/java.security").normalize()}) {
+            try (InputStream in = Files.newInputStream(file)) {
+                Properties defaults = new Properties();
+                defaults.load(in);
+                String original = defaults.getProperty("jdk.security.caDistrustPolicies");
+                return normalize(original).equals(normalize(effective)) ? " (JDK default)"
+                        : String.format(" (overridden, %s has %s)", file.getFileName(), original == null || original.trim().isEmpty() ? "none" : original.trim());
+            } catch (IOException | IllegalArgumentException e) {
+                // try the next location
+            }
+        }
+
+        return " (JDK default unknown)";
+    }
+
+    private static String normalize(String policies) {
+        return policies == null ? "" : policies.replaceAll("\\s+", "");
     }
 
     // Java 8 names the file blacklisted.certs; newer JDKs use blocked.certs. Returns null when neither is readable.

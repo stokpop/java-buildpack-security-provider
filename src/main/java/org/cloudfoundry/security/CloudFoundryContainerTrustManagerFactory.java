@@ -45,7 +45,7 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
 
     private static FileWatchingX509ExtendedTrustManager CACHED_CONTAINER_TRUST_MANAGER;
 
-    private static boolean SYSTEM_SUMMARY_LOGGED;
+    private static boolean JVM_SUMMARY_LOGGED;
 
     private final Logger logger = Logger.getLogger(this.getClass().getName());
 
@@ -53,16 +53,16 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
 
     private final Path certificates;
 
-    private final TrustManagerFactory systemTrustManagerFactory;
+    private final TrustManagerFactory jvmTrustManagerFactory;
 
-    private X509ExtendedTrustManager cachedSystemTrustManager;
+    private X509ExtendedTrustManager cachedJvmTrustManager;
 
-    private String systemTrustSource;
+    private String jvmTrustSource;
 
     private CloudFoundryContainerTrustManagerFactory(String algorithm, Path certificates) {
         this.algorithm = algorithm;
         this.certificates = certificates;
-        this.systemTrustManagerFactory = getTrustManagerFactory();
+        this.jvmTrustManagerFactory = getTrustManagerFactory();
 
         this.logger.fine(() -> String.format("Algorithm: %s", algorithm));
         this.logger.fine(() -> String.format("Certificates: %s", certificates));
@@ -72,9 +72,9 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
     protected final TrustManager[] engineGetTrustManagers() {
         List<X509ExtendedTrustManager> delegates = new ArrayList<>();
 
-        X509ExtendedTrustManager systemTrustManager = getSystemTrustManager();
-        if (systemTrustManager != null) {
-            delegates.add(systemTrustManager);
+        X509ExtendedTrustManager jvmTrustManager = getJvmTrustManager();
+        if (jvmTrustManager != null) {
+            delegates.add(jvmTrustManager);
         }
 
         FileWatchingX509ExtendedTrustManager containerTrustManager = getContainerTrustManager();
@@ -87,16 +87,18 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
 
     @Override
     protected final void engineInit(ManagerFactoryParameters managerFactoryParameters) throws InvalidAlgorithmParameterException {
-        this.systemTrustManagerFactory.init(managerFactoryParameters);
-        invalidateSystemTrustManager("ManagerFactoryParameters passed to init");
+        this.jvmTrustManagerFactory.init(managerFactoryParameters);
+        invalidateJvmTrustManager("ManagerFactoryParameters passed to init");
     }
 
     @Override
     protected final void engineInit(KeyStore keyStore) throws KeyStoreException {
-        this.systemTrustManagerFactory.init(keyStore);
+        this.jvmTrustManagerFactory.init(keyStore);
         // init(null) reads the JVM trust store configuration now, so describe it now rather than when the managers are retrieved.
-        invalidateSystemTrustManager(keyStore != null ? "KeyStore passed to init"
-                : TrustStoreDiagnostics.systemTrustStore());
+        // The default SSL context loads the trust store itself and passes it in, so the properties are reported next to that.
+        String properties = TrustStoreDiagnostics.jvmTrustStore();
+        invalidateJvmTrustManager(keyStore != null ? "KeyStore passed to init" + (properties != null ? ", " + properties : "")
+                : properties);
     }
 
     private static Path getCertificatesLocation() {
@@ -115,31 +117,31 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
         }
     }
 
-    private X509ExtendedTrustManager getSystemTrustManager() {
+    private X509ExtendedTrustManager getJvmTrustManager() {
         synchronized (MONITOR) {
-            if (this.cachedSystemTrustManager == null) {
-                for (TrustManager candidate : this.systemTrustManagerFactory.getTrustManagers()) {
+            if (this.cachedJvmTrustManager == null) {
+                for (TrustManager candidate : this.jvmTrustManagerFactory.getTrustManagers()) {
                     if (candidate instanceof X509ExtendedTrustManager) {
-                        this.cachedSystemTrustManager = (X509ExtendedTrustManager) candidate;
-                        logSystemSummary();
+                        this.cachedJvmTrustManager = (X509ExtendedTrustManager) candidate;
+                        logJvmSummary();
                         break;
                     }
                 }
             }
 
-            return this.cachedSystemTrustManager;
+            return this.cachedJvmTrustManager;
         }
     }
 
     // Logged at INFO once per JVM; factories are created often (e.g. per connection), so later ones log at FINE (see #17).
-    private void logSystemSummary() {
-        Level level = SYSTEM_SUMMARY_LOGGED ? Level.FINE : Level.INFO;
-        SYSTEM_SUMMARY_LOGGED = true;
+    private void logJvmSummary() {
+        Level level = JVM_SUMMARY_LOGGED ? Level.FINE : Level.INFO;
+        JVM_SUMMARY_LOGGED = true;
 
-        this.logger.log(level, TrustStoreDiagnostics.safe(() -> String.format("Adding System TrustManager (%s) with %d trusted certificates",
-                this.algorithm, this.cachedSystemTrustManager.getAcceptedIssuers().length)));
-        if (this.systemTrustSource != null) {
-            this.logger.log(level, () -> String.format("System trust store: %s", this.systemTrustSource));
+        this.logger.log(level, TrustStoreDiagnostics.safe(() -> String.format("Adding JVM TrustManager (%s) with %d trusted certificates",
+                this.algorithm, this.cachedJvmTrustManager.getAcceptedIssuers().length)));
+        if (this.jvmTrustSource != null) {
+            this.logger.log(level, () -> String.format("JVM trust store: %s", this.jvmTrustSource));
         }
         this.logger.log(level, TrustStoreDiagnostics.safe(() -> String.format("Blocked: %s", TrustStoreDiagnostics.blocked())));
     }
@@ -152,10 +154,10 @@ abstract class CloudFoundryContainerTrustManagerFactory extends TrustManagerFact
         }
     }
 
-    private void invalidateSystemTrustManager(String source) {
+    private void invalidateJvmTrustManager(String source) {
         synchronized (MONITOR) {
-            this.cachedSystemTrustManager = null;
-            this.systemTrustSource = source;
+            this.cachedJvmTrustManager = null;
+            this.jvmTrustSource = source;
         }
     }
 

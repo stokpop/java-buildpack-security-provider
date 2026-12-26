@@ -136,6 +136,10 @@ final class DelegatingX509ExtendedTrustManager extends X509ExtendedTrustManager 
     }
 
     private void with(Consumer consumer) throws CertificateException {
+        if (this.delegates.isEmpty()) {
+            throw new CertificateException("No TrustManager available to validate the certificate chain");
+        }
+
         CertificateException exception = null;
 
         for (X509ExtendedTrustManager delegate : this.delegates) {

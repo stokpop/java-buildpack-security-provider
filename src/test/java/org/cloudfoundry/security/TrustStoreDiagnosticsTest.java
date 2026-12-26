@@ -25,6 +25,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.security.Security;
 import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -59,33 +60,33 @@ public class TrustStoreDiagnosticsTest {
     }
 
     @Test
-    public void systemTrustStoreReportsConfiguredPropertyAndType() {
+    public void jvmTrustStoreReportsConfiguredPropertyAndType() {
         System.setProperty("javax.net.ssl.trustStore", "/custom/store.p12");
         System.setProperty("javax.net.ssl.trustStoreType", "PKCS12");
 
-        assertThat(TrustStoreDiagnostics.systemTrustStore())
+        assertThat(TrustStoreDiagnostics.jvmTrustStore())
                 .isEqualTo("javax.net.ssl.trustStore=/custom/store.p12, javax.net.ssl.trustStoreType=PKCS12");
     }
 
     @Test
-    public void systemTrustStoreReportsValuesAsSetWithoutInterpreting() {
+    public void jvmTrustStoreReportsValuesAsSetWithoutInterpreting() {
         System.setProperty("javax.net.ssl.trustStore", "NONE");
 
-        assertThat(TrustStoreDiagnostics.systemTrustStore())
+        assertThat(TrustStoreDiagnostics.jvmTrustStore())
                 .isEqualTo("javax.net.ssl.trustStore=NONE, javax.net.ssl.trustStoreType=not set");
     }
 
     @Test
-    public void systemTrustStoreReportsTypeEvenWhenStoreIsUnset() {
+    public void jvmTrustStoreReportsTypeEvenWhenStoreIsUnset() {
         System.setProperty("javax.net.ssl.trustStoreType", "PKCS11");
 
-        assertThat(TrustStoreDiagnostics.systemTrustStore())
+        assertThat(TrustStoreDiagnostics.jvmTrustStore())
                 .isEqualTo("javax.net.ssl.trustStore=not set, javax.net.ssl.trustStoreType=PKCS11");
     }
 
     @Test
-    public void systemTrustStoreIsNullWhenDefault() {
-        assertThat(TrustStoreDiagnostics.systemTrustStore()).isNull();
+    public void jvmTrustStoreIsNullWhenDefault() {
+        assertThat(TrustStoreDiagnostics.jvmTrustStore()).isNull();
     }
 
     @Test
@@ -141,6 +142,46 @@ public class TrustStoreDiagnosticsTest {
             System.clearProperty(key);
         } else {
             System.setProperty(key, value);
+        }
+    }
+
+    @Test
+    public void blockedReportsJdkDefaultWhenPoliciesMatchJavaSecurity() throws IOException {
+        withPolicies("SYMANTEC_TLS, ENTRUST_TLS", () -> {
+            writeBlocklist("java.security", "jdk.security.caDistrustPolicies=SYMANTEC_TLS,\\", "  ENTRUST_TLS");
+
+            assertThat(TrustStoreDiagnostics.blocked(this.securityDirectory.getRoot().toPath()))
+                    .endsWith("caDistrustPolicies=SYMANTEC_TLS, ENTRUST_TLS (JDK default)");
+        });
+    }
+
+    @Test
+    public void blockedReportsOverrideWhenPoliciesDifferFromJavaSecurity() throws IOException {
+        withPolicies("", () -> {
+            writeBlocklist("java.security", "jdk.security.caDistrustPolicies=SYMANTEC_TLS");
+
+            assertThat(TrustStoreDiagnostics.blocked(this.securityDirectory.getRoot().toPath()))
+                    .endsWith("caDistrustPolicies=none (overridden, java.security has SYMANTEC_TLS)");
+        });
+    }
+
+    @Test
+    public void blockedReportsUnknownDefaultWithoutJavaSecurity() throws IOException {
+        withPolicies("SYMANTEC_TLS", () -> assertThat(TrustStoreDiagnostics.blocked(this.securityDirectory.getRoot().toPath()))
+                .endsWith("caDistrustPolicies=SYMANTEC_TLS (JDK default unknown)"));
+    }
+
+    private interface Check {
+        void run() throws IOException;
+    }
+
+    private static void withPolicies(String policies, Check check) throws IOException {
+        String original = Security.getProperty("jdk.security.caDistrustPolicies");
+        Security.setProperty("jdk.security.caDistrustPolicies", policies);
+        try {
+            check.run();
+        } finally {
+            Security.setProperty("jdk.security.caDistrustPolicies", original == null ? "" : original);
         }
     }
 

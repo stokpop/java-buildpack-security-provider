@@ -23,9 +23,11 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import java.net.Socket;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Collections;
 import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -39,6 +41,20 @@ public final class DelegatingX509ExtendedTrustManagerTest {
     private final X509ExtendedTrustManager trustManager2 = mock(X509ExtendedTrustManager.class);
 
     private final X509ExtendedTrustManager delegatingTrustManager = new DelegatingX509ExtendedTrustManager(Arrays.asList(this.trustManager1, this.trustManager2));
+
+    // Without a delegate nothing can vouch for a certificate, so no certificate may be accepted.
+    @Test
+    public void withoutDelegatesNothingIsTrusted() {
+        X509ExtendedTrustManager empty = new DelegatingX509ExtendedTrustManager(Collections.<X509ExtendedTrustManager>emptyList());
+        X509Certificate[] chain = new X509Certificate[0];
+
+        assertThatThrownBy(() -> empty.checkServerTrusted(chain, "RSA")).isInstanceOf(CertificateException.class);
+        assertThatThrownBy(() -> empty.checkServerTrusted(chain, "RSA", (Socket) null)).isInstanceOf(CertificateException.class);
+        assertThatThrownBy(() -> empty.checkServerTrusted(chain, "RSA", (SSLEngine) null)).isInstanceOf(CertificateException.class);
+        assertThatThrownBy(() -> empty.checkClientTrusted(chain, "RSA")).isInstanceOf(CertificateException.class);
+        assertThatThrownBy(() -> empty.checkClientTrusted(chain, "RSA", (Socket) null)).isInstanceOf(CertificateException.class);
+        assertThatThrownBy(() -> empty.checkClientTrusted(chain, "RSA", (SSLEngine) null)).isInstanceOf(CertificateException.class);
+    }
 
     @Test
     public void checkClientTrustedFirstPass() throws CertificateException {

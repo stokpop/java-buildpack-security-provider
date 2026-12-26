@@ -41,6 +41,13 @@ FINE org.cloudfoundry.security.FileWatcher: Discarding unimportant file change: 
 INFO org.cloudfoundry.security.FileWatchingX509ExtendedKeyManager: Updated KeyManager for ...
 ```
 
+At startup the provider logs how many certificates the JVM trust store holds and, when `javax.net.ssl.trustStore` or `javax.net.ssl.trustStoreType` is set, their values (never the password), for example:
+
+```
+INFO org.cloudfoundry.security.CloudFoundryContainerTrustManagerFactory: Adding JVM TrustManager (PKIX) with 1 trusted certificates
+INFO org.cloudfoundry.security.CloudFoundryContainerTrustManagerFactory: JVM trust store: KeyStore passed to init, javax.net.ssl.trustStore=custom.p12, javax.net.ssl.trustStoreType=PKCS12
+```
+
 In a Spring Boot application, set the level like any other logger, e.g. with the environment variable `LOGGING_LEVEL_ORG_CLOUDFOUNDRY_SECURITY=DEBUG`. Otherwise, point `java.util.logging` at a configuration file shipped with the application, e.g. with `JAVA_OPTS: -Djava.util.logging.config.file=<path>`; the file replaces the default configuration, so it needs a handler as well:
 
 ```properties

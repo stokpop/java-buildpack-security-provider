@@ -53,15 +53,15 @@ abstract class CloudFoundryContainerKeyManagerFactory extends KeyManagerFactoryS
 
     private final Path privateKey;
 
-    private final KeyManagerFactory systemKeyManagerFactory;
+    private final KeyManagerFactory jvmKeyManagerFactory;
 
-    private X509ExtendedKeyManager cachedSystemKeyManager;
+    private X509ExtendedKeyManager cachedJvmKeyManager;
 
     private CloudFoundryContainerKeyManagerFactory(String algorithm, Path certificates, Path privateKey) {
         this.algorithm = algorithm;
         this.certificates = certificates;
         this.privateKey = privateKey;
-        this.systemKeyManagerFactory = getKeyManagerFactory();
+        this.jvmKeyManagerFactory = getKeyManagerFactory();
 
         this.logger.fine(() -> String.format("Algorithm: %s", algorithm));
         this.logger.fine(() -> String.format("Certificates: %s", certificates));
@@ -72,9 +72,9 @@ abstract class CloudFoundryContainerKeyManagerFactory extends KeyManagerFactoryS
     protected final KeyManager[] engineGetKeyManagers() {
         List<X509ExtendedKeyManager> delegates = new ArrayList<>();
 
-        X509ExtendedKeyManager systemKeyManager = getSystemKeyManager();
-        if (systemKeyManager != null) {
-            delegates.add(systemKeyManager);
+        X509ExtendedKeyManager jvmKeyManager = getJvmKeyManager();
+        if (jvmKeyManager != null) {
+            delegates.add(jvmKeyManager);
         }
 
         FileWatchingX509ExtendedKeyManager containerKeyManager = getContainerKeyManager();
@@ -87,14 +87,14 @@ abstract class CloudFoundryContainerKeyManagerFactory extends KeyManagerFactoryS
 
     @Override
     protected final void engineInit(ManagerFactoryParameters managerFactoryParameters) throws InvalidAlgorithmParameterException {
-        this.systemKeyManagerFactory.init(managerFactoryParameters);
-        invalidateSystemKeyManager();
+        this.jvmKeyManagerFactory.init(managerFactoryParameters);
+        invalidateJvmKeyManager();
     }
 
     @Override
     protected final void engineInit(KeyStore keyStore, char[] chars) throws KeyStoreException, NoSuchAlgorithmException, UnrecoverableKeyException {
-        this.systemKeyManagerFactory.init(keyStore, chars);
-        invalidateSystemKeyManager();
+        this.jvmKeyManagerFactory.init(keyStore, chars);
+        invalidateJvmKeyManager();
     }
 
     private static Path getProperty(String name) {
@@ -121,25 +121,25 @@ abstract class CloudFoundryContainerKeyManagerFactory extends KeyManagerFactoryS
         }
     }
 
-    private X509ExtendedKeyManager getSystemKeyManager() {
+    private X509ExtendedKeyManager getJvmKeyManager() {
         synchronized (MONITOR) {
-            if (this.cachedSystemKeyManager == null) {
-                for (KeyManager candidate : this.systemKeyManagerFactory.getKeyManagers()) {
+            if (this.cachedJvmKeyManager == null) {
+                for (KeyManager candidate : this.jvmKeyManagerFactory.getKeyManagers()) {
                     if (candidate instanceof X509ExtendedKeyManager) {
-                        this.logger.fine("Adding System Key Manager");
-                        this.cachedSystemKeyManager = (X509ExtendedKeyManager) candidate;
+                        this.logger.fine("Adding JVM Key Manager");
+                        this.cachedJvmKeyManager = (X509ExtendedKeyManager) candidate;
                         break;
                     }
                 }
             }
 
-            return this.cachedSystemKeyManager;
+            return this.cachedJvmKeyManager;
         }
     }
 
-    private void invalidateSystemKeyManager() {
+    private void invalidateJvmKeyManager() {
         synchronized (MONITOR) {
-            this.cachedSystemKeyManager = null;
+            this.cachedJvmKeyManager = null;
         }
     }
 

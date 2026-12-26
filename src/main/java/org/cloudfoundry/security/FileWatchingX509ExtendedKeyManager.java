@@ -123,7 +123,7 @@ final class FileWatchingX509ExtendedKeyManager extends X509ExtendedKeyManager {
 
     // An alias is chosen and looked up in separate calls, and aliases change on every load. A reload in between would make the
     // lookup fail. This is not expected to happen in practice; if it is ever logged, the lookup needs to be made reload-safe.
-    // The delegating key manager asks the system key manager first, so only aliases unknown to it reach this check.
+    // The delegating key manager asks the JVM key manager first, so only aliases unknown to it reach this check.
     private void logUnknownAlias(X509ExtendedKeyManager keyManager, String alias, Object found, String what) {
         if (keyManager != null && alias != null && found == null) {
             this.logger.severe(() -> String.format("Should not happen: no %s for alias %s, the KeyManager was probably reloaded between choosing and looking up the alias", what, alias));

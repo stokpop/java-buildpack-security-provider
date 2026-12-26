@@ -36,14 +36,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 public final class CloudFoundryContainerKeyManagerFactoryTest extends AbstractLoggingTest {
 
     @Test
-    public void logsSystemKeyManagerAtFine() throws Exception {
+    public void logsJvmKeyManagerAtFine() throws Exception {
         List<LogRecord> records = LogRecorder.record(CloudFoundryContainerKeyManagerFactory.SunX509.class, () -> {
             CloudFoundryContainerKeyManagerFactory.SunX509 factory = new CloudFoundryContainerKeyManagerFactory.SunX509(null, null);
             factory.engineInit(getKeyStore(), new char[0]);
             factory.engineGetKeyManagers();
         });
 
-        assertThat(records).filteredOn(r -> "Adding System Key Manager".equals(r.getMessage())).extracting(LogRecord::getLevel).containsExactly(Level.FINE);
+        assertThat(records).filteredOn(r -> "Adding JVM Key Manager".equals(r.getMessage())).extracting(LogRecord::getLevel).containsExactly(Level.FINE);
     }
 
     @Test

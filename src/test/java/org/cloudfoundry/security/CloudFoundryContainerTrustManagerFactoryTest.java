@@ -76,29 +76,71 @@ public final class CloudFoundryContainerTrustManagerFactoryTest extends Abstract
         }
 
         // With the default configuration there is no trust store line: only the count and the blocklist.
-        assertThat(records).extracting(LogRecord::getMessage).noneMatch(m -> m.startsWith("System trust store:"));
+        assertThat(records).extracting(LogRecord::getMessage).noneMatch(m -> m.startsWith("JVM trust store:"));
         assertThat(records).extracting(LogRecord::getLevel).containsExactly(Level.INFO, Level.INFO, Level.FINE, Level.FINE);
     }
 
     @Test
-    public void systemSummaryContainsCertificateCount() throws Exception {
+    public void jvmSummaryContainsCertificateCount() throws Exception {
 
-        assertThat(recordSystemSummary()).extracting(LogRecord::getMessage).anyMatch(m -> m.matches("Adding System TrustManager \\(PKIX\\) with \\d+ trusted certificates"));
+        assertThat(recordJvmSummary()).extracting(LogRecord::getMessage).anyMatch(m -> m.matches("Adding JVM TrustManager \\(PKIX\\) with \\d+ trusted certificates"));
     }
 
     @Test
-    public void logsSuppliedKeyStoreAsSystemTrustStoreSource() throws Exception {
+    public void logsSuppliedKeyStoreAsJvmTrustStoreSource() throws Exception {
         List<LogRecord> records = LogRecorder.record(CloudFoundryContainerTrustManagerFactory.PKIXFactory.class, () -> {
             CloudFoundryContainerTrustManagerFactory.PKIXFactory factory = new CloudFoundryContainerTrustManagerFactory.PKIXFactory(null);
             factory.engineInit(getKeyStore());
             factory.engineGetTrustManagers();
         });
 
-        assertThat(records).extracting(LogRecord::getMessage).contains("System trust store: KeyStore passed to init");
+        assertThat(records).extracting(LogRecord::getMessage).contains("JVM trust store: KeyStore passed to init");
+    }
+
+    // The JDK's default SSL context loads the trust store itself and hands the provider a KeyStore, so the trust store properties must be logged next to that.
+    @Test
+    public void logsTrustStorePropertiesNextToThePassedKeyStore() throws Exception {
+        String store = System.getProperty("javax.net.ssl.trustStore");
+        String type = System.getProperty("javax.net.ssl.trustStoreType");
+        System.setProperty("javax.net.ssl.trustStore", "custom.p12");
+        System.setProperty("javax.net.ssl.trustStoreType", "PKCS12");
+        List<LogRecord> records;
+        try {
+            records = LogRecorder.record(CloudFoundryContainerTrustManagerFactory.PKIXFactory.class, () -> {
+                CloudFoundryContainerTrustManagerFactory.PKIXFactory factory = new CloudFoundryContainerTrustManagerFactory.PKIXFactory(null);
+                factory.engineInit(getKeyStore());
+                factory.engineGetTrustManagers();
+            });
+        } finally {
+            restoreProperty("javax.net.ssl.trustStore", store);
+            restoreProperty("javax.net.ssl.trustStoreType", type);
+        }
+
+        assertThat(records).extracting(LogRecord::getMessage)
+                .contains("JVM trust store: KeyStore passed to init, javax.net.ssl.trustStore=custom.p12, javax.net.ssl.trustStoreType=PKCS12");
     }
 
     @Test
-    public void systemTrustStoreSourceIsCapturedAtInit() throws Exception {
+    public void neverLogsTheTrustStorePassword() throws Exception {
+        String password = System.getProperty("javax.net.ssl.trustStorePassword");
+        System.setProperty("javax.net.ssl.trustStorePassword", "very-secret-password");
+        List<LogRecord> records;
+        try {
+            records = LogRecorder.record(CloudFoundryContainerTrustManagerFactory.PKIXFactory.class, () -> {
+                CloudFoundryContainerTrustManagerFactory.PKIXFactory factory = new CloudFoundryContainerTrustManagerFactory.PKIXFactory(null);
+                factory.engineInit(getKeyStore());
+                factory.engineGetTrustManagers();
+            });
+        } finally {
+            restoreProperty("javax.net.ssl.trustStorePassword", password);
+        }
+
+        assertThat(records).isNotEmpty();
+        assertThat(records).extracting(LogRecord::getMessage).noneMatch(m -> m.contains("very-secret-password"));
+    }
+
+    @Test
+    public void jvmTrustStoreSourceIsCapturedAtInit() throws Exception {
         String original = System.getProperty("javax.net.ssl.trustStore");
         String cacerts = Paths.get(System.getProperty("java.home"), "lib", "security", "cacerts").toString();
 
@@ -114,7 +156,7 @@ public final class CloudFoundryContainerTrustManagerFactoryTest extends Abstract
         });
 
         assertThat(records).extracting(LogRecord::getMessage)
-                .contains("System trust store: javax.net.ssl.trustStore=" + cacerts + ", javax.net.ssl.trustStoreType=not set");
+                .contains("JVM trust store: javax.net.ssl.trustStore=" + cacerts + ", javax.net.ssl.trustStoreType=not set");
     }
 
     @Test
@@ -164,7 +206,7 @@ public final class CloudFoundryContainerTrustManagerFactoryTest extends Abstract
         }
     }
 
-    private List<LogRecord> recordSystemSummary() throws Exception {
+    private List<LogRecord> recordJvmSummary() throws Exception {
         List<LogRecord> records = LogRecorder.record(CloudFoundryContainerTrustManagerFactory.PKIXFactory.class, () -> {
             CloudFoundryContainerTrustManagerFactory.PKIXFactory factory = new CloudFoundryContainerTrustManagerFactory.PKIXFactory(null);
             factory.engineInit(getKeyStore());
@@ -178,7 +220,7 @@ public final class CloudFoundryContainerTrustManagerFactoryTest extends Abstract
         List<LogRecord> summary = new ArrayList<>();
         for (LogRecord record : records) {
             String message = record.getMessage();
-            if (message.startsWith("Adding System TrustManager") || message.startsWith("System trust store:")
+            if (message.startsWith("Adding JVM TrustManager") || message.startsWith("JVM trust store:")
                     || message.startsWith("Blocked:")) {
                 summary.add(record);
             }
